@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>고함 지르기 측정</title>
+<style>
+  body{margin:0;background:#111a33;color:#f4f7ff;font-family:sans-serif;text-align:center;padding:24px}
+  h1{color:#ffd166;font-size:26px}
+  button{width:100%;min-height:120px;font-size:28px;font-weight:700;border:0;border-radius:24px;background:#ffd166;color:#08142b}
+  button:disabled{opacity:.4}
+  .big{font-size:96px;font-weight:900}
+  .meter{height:36px;background:#0f1830;border-radius:99px;overflow:hidden;margin-bottom:20px}
+  .meter i{display:block;height:100%;width:0;background:linear-gradient(90deg,#6bcf8e,#ffd166,#ef6461)}
+</style>
+</head>
+<body>
+<h1>📣 고함 지르기</h1>
+<div class="big" id="val">0</div>
+<div class="meter"><i id="bar"></i></div>
+<button id="go">🎤 누르고 3초간 외치기</button>
+<p id="msg">마이크 사용을 「허용」해 주세요. 소리는 저장되지 않고 점수만 전송됩니다.</p>
+<script>
+const $ = id => document.getElementById(id);
+const q = new URLSearchParams(location.hash.slice(1));
+const url = q.get('u') || '', pid = q.get('p'), rid = q.get('r');
+let score = null;
+if (!url.startsWith('https://script.google.com/') || !pid || !rid) {
+  $('go').disabled = true; $('msg').textContent = '게임 화면의 「소리 측정하기」 버튼으로 들어와 주세요.';
+}
+async function send(){
+  $('go').disabled = true; $('msg').textContent = '전송 중…';
+  try {
+    const res = await fetch(url, {method: 'POST', headers: {'Content-Type': 'text/plain'}, body: JSON.stringify({pid, rid, v: score})});
+    const r = await res.json();
+    $('msg').textContent = r.ok ? '전송 완료! 게임 화면으로 돌아가세요.' : r.message;
+    if (r.ok) $('val').textContent = r.v;
+  } catch (e) {
+    $('msg').textContent = '전송에 실패했습니다. 버튼을 눌러 다시 보내 주세요.';
+    $('go').textContent = '📤 다시 보내기'; $('go').disabled = false;
+  }
+}
+$('go').onclick = async () => {
+  if (score !== null) return send();
+  $('go').disabled = true;
+  let stream, ctx;
+  try {
+    ctx = new (window.AudioContext || window.webkitAudioContext)(); // 아이폰: 누른 직후에 생성해야 함
+    ctx.resume();
+    stream = await navigator.mediaDevices.getUserMedia({audio: {autoGainControl: false, noiseSuppression: false, echoCancellation: false}});
+  } catch (e) {
+    $('msg').textContent = '마이크를 사용할 수 없습니다. 크롬이나 사파리에서 열고 마이크를 허용해 주세요.';
+    $('go').disabled = false; return;
+  }
+  const an = ctx.createAnalyser(); an.fftSize = 2048; ctx.createMediaStreamSource(stream).connect(an);
+  const data = new Float32Array(an.fftSize), samples = [], end = Date.now() + 3000;
+  $('msg').textContent = '지금 외치세요!';
+  const timer = setInterval(() => {
+    an.getFloatTimeDomainData(data);
+    let s = 0; for (const v of data) s += v * v;
+    const db = 20 * Math.log10(Math.sqrt(s / data.length) || 1e-6);
+    const level = Math.max(0, Math.min(100, (db + 60) / 60 * 100)); // -60dB=0점, 0dB=100점
+    samples.push(level);
+    $('val').textContent = Math.round(level); $('bar').style.width = level + '%';
+    if (Date.now() < end) return;
+    clearInterval(timer); stream.getTracks().forEach(t => t.stop()); ctx.close();
+    const top = samples.sort((a, b) => b - a).slice(0, Math.ceil(samples.length * .3));
+    score = Math.round(top.reduce((a, b) => a + b, 0) / top.length * 10) / 10;
+    $('val').textContent = score; send();
+  }, 50);
+};
+</script>
+</body>
+</html>
